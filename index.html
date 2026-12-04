@@ -344,6 +344,20 @@ map.on('rotate', () => {
   if (el) el.innerHTML = b ? `N<span class="bn">${b}°</span>` : 'N';
 });
 
+// The turning add-on stretches the old drawing while two fingers zoom or turn the map, and on a turned map
+// that stretch lands off the photo (its own FIXME: "layer drifts"). So the roofs are drawn again from the
+// map's real position at every step of a gesture and when it ends. The short zoom animation of + / − and a
+// double tap is left alone.
+function redrawShapes(){
+  if (map._animatingZoom) return;
+  const seen = new Set();
+  map.eachLayer(l => {
+    const r = l._renderer;
+    if (r && r._container && !seen.has(r)) { seen.add(r); r._reset(); }
+  });
+}
+map.on('zoom rotate zoomend moveend', redrawShapes);
+
 // On a phone the sheet covers the bottom of the map: how much, and views that keep clear of it
 const sheetCover = () => (window.innerWidth <= 800 ? document.getElementById('sidebar').offsetHeight : 0);
 function centreFor(latlng, zoom){

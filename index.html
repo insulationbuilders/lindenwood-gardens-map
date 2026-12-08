@@ -90,6 +90,16 @@
   #view-toggle{position:absolute;top:10px;right:10px;z-index:1101;height:38px;min-width:48px;padding:0 13px;background:var(--panel);border:1px solid var(--ib-cyan-dim);border-radius:8px;color:var(--ib-cyan);font-size:13px;font-weight:700;letter-spacing:.3px;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.35)}
   #view3d{position:absolute;top:0;left:0;right:0;bottom:0;z-index:1100;background:#0b0d26;touch-action:none}
   #view3d[hidden]{display:none}
+  #fly-btn{position:absolute;top:56px;right:10px;z-index:1101;height:32px;padding:0 11px;background:var(--panel);border:1px solid var(--border);border-radius:8px;color:var(--text);font-size:12px;font-weight:600;cursor:pointer;box-shadow:0 2px 10px rgba(0,0,0,.35)}
+  #fly-btn[hidden]{display:none}
+  .pop-steps{display:flex;flex-wrap:wrap;gap:4px;margin-top:8px}
+  .pop-step{font-size:10.5px;font-weight:600;padding:3px 7px;border-radius:999px;border:1px solid var(--border);color:var(--muted);background:rgba(255,255,255,.05);cursor:pointer;white-space:nowrap}
+  .pop-step.done{color:#001119}
+  .client .pop-step,.client .pill{cursor:default}
+  .client .owner-only{display:none!important}
+  .client-only{display:none}
+  .client .client-only{display:block}
+  .as-of{font-size:10.5px;color:var(--muted);margin:-4px 0 8px}
   #view3d canvas{display:block;width:100%;height:100%;outline:none}
   #view3d.loading::after{content:"Building the 3D view…";position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:13px}
   #note3d{position:absolute;left:10px;bottom:8px;font-size:10px;color:rgba(255,255,255,.8);background:rgba(10,11,30,.62);padding:3px 7px;border-radius:4px;pointer-events:none}
@@ -165,15 +175,17 @@
           <div class="value" id="s-flat">—</div>
         </div>
         <div class="stat"><div class="label">Buildings</div><div class="value" id="s-count">—</div></div>
-        <div class="stat"><div class="label">Eaves</div><div class="value" id="s-eaves">—</div></div>
-        <div class="stat"><div class="label">Bags</div><div class="value" id="s-bags">—</div></div>
-        <div class="stat"><div class="label">Baffles</div><div class="value" id="s-baffles">—</div></div>
+        <div class="stat owner-only"><div class="label">Eaves</div><div class="value" id="s-eaves">—</div></div>
+        <div class="stat owner-only"><div class="label">Bags</div><div class="value" id="s-bags">—</div></div>
+        <div class="stat owner-only"><div class="label">Baffles</div><div class="value" id="s-baffles">—</div></div>
+        <div class="stat client-only"><div class="label">Complete</div><div class="value" id="s-done">—</div></div>
       </div>
       <div class="progress-panel">
         <div class="progress-head">
           <span class="title">Project Progress</span>
           <span class="overall" id="overall-progress">0%</span>
         </div>
+        <div class="as-of client-only" id="as-of"></div>
         <div id="stage-progress"></div>
       </div>
 
@@ -208,7 +220,10 @@
         <button id="toggle-base">Satellite</button>
         <button id="toggle-lines" class="active">Roof lines</button>
       </div>
-      <div class="controls" style="margin-top:6px">
+      <div class="controls owner-only" style="margin-top:6px">
+        <button id="client-link" title="A link for the client: the 3D view and the progress as it is now, without eaves, bags or baffles">Client link</button>
+      </div>
+      <div class="controls owner-only" style="margin-top:6px">
         <button id="export-progress" title="Download progress JSON">Export</button>
         <button id="import-progress" title="Upload progress JSON">Import</button>
       </div>
@@ -216,12 +231,13 @@
       <input type="file" id="progress-file" accept="application/json" style="display:none" />
     </div>
     <div class="footer">
-      <span class="ib">INSULATION BUILDERS</span> · Imagery © Esri<br>Roofs as measured in the CRM · eaves and baffles worked out from the roof lines
+      <span class="ib">INSULATION BUILDERS</span> · Imagery © Esri<br><span class="owner-only">Roofs as measured in the CRM · eaves and baffles worked out from the roof lines</span><span class="client-only">Roofs as measured by Insulation Builders</span>
     </div>
   </aside>
   <div id="resizer"></div>
   <div id="map">
     <button id="view-toggle" title="See the roofs in 3D">3D</button>
+    <button id="fly-btn" hidden title="Fly over the site">▶ Fly over</button>
     <div id="view3d" hidden><div id="card3d" class="leaflet-popup-content" hidden></div><div id="note3d">3D look · roofs drawn at 7/12 · Imagery © Esri</div></div>
   </div>
   <button id="side-open" title="Show sidebar">☰</button>
@@ -245,9 +261,33 @@ const STAGES = [
 const PROGRESS_KEY = 'lindenwood-gardens-progress-v1';
 const PREFS_KEY = 'lindenwood-gardens-prefs-v1';
 
+// The client's link, ?client=<code>&as=<day>: this same page for the building's owner. No eaves, bags or baffles,
+// nothing to tick, and the progress is what the link carries (the office's own device keeps the real one), so a
+// link shows the job as it stood the day it was made.
+const QS = new URLSearchParams(location.search);
+const CLIENT = QS.has('client');
+if (CLIENT) document.documentElement.classList.add('client');
+const SHARE_IDS = BUILDINGS.map(b => b.id).sort();
+function progressCode(p){ // a hex digit per building, a bit per step
+  return SHARE_IDS.map(id => STAGES.reduce((n, s, i) => n | ((p[id] && p[id][s.key]) ? 1 << i : 0), 0).toString(16)).join('').replace(/0+$/, '');
+}
+function progressFromCode(code){
+  const p = {};
+  SHARE_IDS.forEach((id, k) => {
+    const n = parseInt(String(code || '')[k] || '0', 16) || 0;
+    STAGES.forEach((s, i) => { if (n & (1 << i)) (p[id] = p[id] || {})[s.key] = true; });
+  });
+  return p;
+}
+function clientLink(){
+  const d = new Date(), day = d.getFullYear() + String(d.getMonth() + 1).padStart(2, '0') + String(d.getDate()).padStart(2, '0');
+  return location.href.split(/[?#]/)[0] + '?client=' + progressCode(progress) + '&as=' + day;
+}
+
 let progress = {};
-try { progress = JSON.parse(localStorage.getItem(PROGRESS_KEY) || '{}'); } catch(e){ progress = {}; }
-function saveProgress(){ localStorage.setItem(PROGRESS_KEY, JSON.stringify(progress)); }
+if (CLIENT) progress = progressFromCode(QS.get('client'));
+else try { progress = JSON.parse(localStorage.getItem(PROGRESS_KEY) || '{}'); } catch(e){ progress = {}; }
+function saveProgress(){ if (!CLIENT) localStorage.setItem(PROGRESS_KEY, JSON.stringify(progress)); }
 function stageDone(b, key){ return !!(progress[b.id] && progress[b.id][key]); }
 function setStage(b, key, done){
   if (!progress[b.id]) progress[b.id] = {};
@@ -265,8 +305,8 @@ function buildingStatus(b){
 }
 
 let prefs = {};
-try { prefs = JSON.parse(localStorage.getItem(PREFS_KEY) || '{}'); } catch(e){ prefs = {}; }
-function savePrefs(){ localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)); }
+if (!CLIENT) try { prefs = JSON.parse(localStorage.getItem(PREFS_KEY) || '{}'); } catch(e){ prefs = {}; }
+function savePrefs(){ if (!CLIENT) localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)); }
 
 // Stats panel: every building, or the picked job's
 const fmt = n => n.toLocaleString();
@@ -280,6 +320,7 @@ function renderStats(){
   document.getElementById('s-eaves').textContent  = fmt(sum('eave_lf')) + ' lf';
   document.getElementById('s-bags').textContent   = fmt(sum('bags'));
   document.getElementById('s-baffles').textContent= fmt(sum('baffles'));
+  document.getElementById('s-done').textContent = list.filter(b => buildingStatus(b) === 'complete').length + ' of ' + list.length;
   const j = filterJob === 'all' ? null : jobOf(filterJob);
   document.getElementById('s-flat-label').textContent = 'Flat SF · attic floor' + (j ? ' · #' + j.key : '');
   document.getElementById('project-sub').textContent = BUILDINGS.length + ' buildings · ' + JOBS.length + ' jobs · Howard Beach, NY 11414';
@@ -290,10 +331,12 @@ function renderStats(){
 }
 
 // Color logic
-let colorMode = prefs.colorMode === 'progress' ? 'progress' : 'job';
-const PROGRESS_COLOR = { not_started:'#e35a3a', in_progress:'#d8a82a', complete:'#2e9e5b' };
+// the client's link opens on the progress once there is some
+let colorMode = (CLIENT ? Object.keys(progress).length > 0 : prefs.colorMode === 'progress') ? 'progress' : 'job';
+// By progress: a shade per step done, so every tick shows on the roof (none … all four)
+const STEP_COLOR = ['#e35a3a', '#e3812f', '#d8a82a', '#93ab3c', '#2e9e5b'];
 function colorFor(b){
-  if (colorMode === 'progress') return PROGRESS_COLOR[buildingStatus(b)];
+  if (colorMode === 'progress') return STEP_COLOR[buildingStageCount(b)];
   return JOB_COLOR[b.job] || '#00c8dc';
 }
 
@@ -402,12 +445,29 @@ function popupHtml(b){
     <div class="pop-head">${b.short}</div>
     <div class="pop-addr">${b.address}</div>
     <table>
-      <tr class="hl"><td class="k">Flat SF (attic floor)</td><td class="v">${fmt(b.flat_sf)} sf</td></tr>
+      <tr class="hl"><td class="k">Flat SF (attic floor)</td><td class="v">${fmt(b.flat_sf)} sf</td></tr>${CLIENT ? '' : `
       <tr><td class="k">Total eave</td><td class="v">${fmt(b.eave_lf)} lf</td></tr>
       <tr><td class="k">Bags needed · ${b.inches}″</td><td class="v">${fmt(b.bags)}</td></tr>
-      <tr><td class="k">Baffles needed</td><td class="v">${fmt(b.baffles)}</td></tr>
-    </table></div>`;
+      <tr><td class="k">Baffles needed</td><td class="v">${fmt(b.baffles)}</td></tr>`}
+    </table>
+    <div class="pop-steps">${STAGES.map(s => {
+      const done = stageDone(b, s.key);
+      return `<span class="pop-step${done ? ' done' : ''}" data-id="${b.id}" data-stage="${s.key}" style="${done ? `background:${s.color};border-color:${s.color}` : ''}">${done ? '✓ ' : ''}${s.label}</span>`;
+    }).join('')}</div></div>`;
 }
+
+// A step on a building's card ticks it, like the list's letters (not on the client's link)
+function stepTapped(e){
+  const el = e.target.closest ? e.target.closest('.pop-step') : null;
+  if (!el || CLIENT) return;
+  const b = BUILDINGS.find(x => x.id === el.dataset.id);
+  if (!b) return;
+  setStage(b, el.dataset.stage, !stageDone(b, el.dataset.stage));
+  renderStats(); renderProgress(); renderList(); rebuild();
+  if (!on3d) { const f = featureByIdx.get(b.id); if (f) f.openPopup(); }
+}
+map.on('popupopen', e => { const el = e.popup.getElement(); if (el) el.onclick = stepTapped; });
+document.getElementById('card3d').addEventListener('click', stepTapped);
 
 function buildFeature(b, idx){
   const color = colorFor(b);
@@ -492,12 +552,12 @@ function renderList(){
       map.flyTo(centreFor(L.latLng(b.lat, b.lng), 19), 19, { duration: 0.5 });
       highlightListItem(b.id);
     });
-    el.querySelectorAll('.pill').forEach(pillEl => {
+    if (!CLIENT) el.querySelectorAll('.pill').forEach(pillEl => {
       pillEl.addEventListener('click', ev => {
         ev.stopPropagation();
         const key = pillEl.dataset.stage;
         setStage(b, key, !stageDone(b, key));
-        renderProgress();
+        renderStats(); renderProgress();
         renderList();
         rebuild();  // recolor in case color mode = progress
       });
@@ -528,6 +588,8 @@ function renderProgress(){
   });
   const overall = Math.round(100 * totalDone / (scope.length * STAGES.length));
   document.getElementById('overall-progress').textContent = overall + '%';
+  const as = /^(\d{4})(\d\d)(\d\d)$/.exec(QS.get('as') || '');
+  if (as) document.getElementById('as-of').textContent = 'As of ' + new Date(+as[1], as[2] - 1, +as[3]).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
 }
 
 function highlightListItem(id){
@@ -594,6 +656,18 @@ document.getElementById('toggle-base').addEventListener('click', e => {
     map.removeLayer(street); sat.addTo(map); currentBase = 'sat'; e.target.textContent = 'Satellite';
     if (streetsOn){ streetLabels.addTo(map); placeLabels.addTo(map); }
   }
+});
+
+// Client link: shared from a phone, copied on a computer
+document.getElementById('client-link').addEventListener('click', async e => {
+  const btn = e.currentTarget, url = clientLink();
+  const say = t => { btn.textContent = t; setTimeout(() => { btn.textContent = 'Client link'; }, 2200); };
+  if (navigator.share && matchMedia('(pointer: coarse)').matches) {
+    try { await navigator.share({ title: 'Lindenwood Gardens · Insulation Builders', url }); } catch (err) { /* closed without sharing */ }
+    return;
+  }
+  try { await navigator.clipboard.writeText(url); say('Copied ✓'); }
+  catch (err) { prompt('Copy the client link', url); }
 });
 
 // Export / Import progress
@@ -734,7 +808,10 @@ const WALL_FT = 20;
 var view3d = null, on3d = false; // var: rebuild() runs before this line
 const host3d = document.getElementById('view3d');
 const toggle3d = document.getElementById('view-toggle');
+const flyBtn = document.getElementById('fly-btn');
+let flown = false;
 L.DomEvent.disableClickPropagation(toggle3d);
+L.DomEvent.disableClickPropagation(flyBtn);
 L.DomEvent.disableClickPropagation(host3d);
 L.DomEvent.disableScrollPropagation(host3d);
 ['touchstart', 'pointerdown', 'mousedown', 'dblclick', 'contextmenu'].forEach(t => host3d.addEventListener(t, e => e.stopPropagation()));
@@ -760,19 +837,27 @@ async function open3d(){
     }
     host3d.classList.remove('loading');
   }
+  flyBtn.hidden = false;
   view3d.refresh();
   view3d.fit(BUILDINGS.filter(passesFilters));
   view3d.start();
+  // the first look is a flight in over the site: every time on the client's link, once a visit for the office
+  let seen = false;
+  try { seen = !!sessionStorage.getItem('lindenwood-flown'); sessionStorage.setItem('lindenwood-flown', '1'); } catch (e) { /* private mode */ }
+  if (!flown && (CLIENT || !seen)) view3d.flyOver(BUILDINGS.filter(passesFilters));
+  flown = true;
 }
 function close3d(){
   on3d = false;
   host3d.hidden = true;
+  flyBtn.hidden = true;
   toggle3d.textContent = '3D';
   toggle3d.title = 'See the roofs in 3D';
   if (view3d) view3d.stop();
   map.invalidateSize();
 }
 toggle3d.addEventListener('click', () => (on3d ? close3d() : open3d()));
+flyBtn.addEventListener('click', () => { if (view3d) view3d.flyOver(BUILDINGS.filter(passesFilters)); });
 new ResizeObserver(() => { if (on3d) place3d(); }).observe(document.getElementById('sidebar'));
 window.addEventListener('resize', () => { if (on3d) place3d(); });
 
@@ -786,11 +871,17 @@ async function make3d(){
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   host3d.insertBefore(renderer.domElement, host3d.firstChild);
   const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(38, 1, 8, 30000);
+  const camera = new THREE.PerspectiveCamera(38, 1, 8, 80000);
   scene.add(new THREE.HemisphereLight(0xffffff, 0x9aa0b4, 1.7));
   const sun = new THREE.DirectionalLight(0xfff1dc, 2.3);
   sun.position.set(-700, 1000, 650); // from the south-west, like the photo's own light
   scene.add(sun);
+  // its shadows: drawn once, and again only when the buildings shown change (nothing in the scene moves)
+  const small = matchMedia('(pointer: coarse)').matches;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.autoUpdate = false;
+  const reshade = () => { renderer.shadowMap.needsUpdate = true; dirty = true; };
 
   // --- the ground: the same satellite photo, tile by tile
   const pts = BUILDINGS.flatMap(b => polygonLatLng(b));
@@ -799,6 +890,24 @@ async function make3d(){
   const west = Math.min(...pts.map(p => p[1])) - padLng, east = Math.max(...pts.map(p => p[1])) + padLng;
   const loader = new THREE.TextureLoader();
   let dirty = true;
+  {
+    const half = Math.max((east - west) * F, (north - south) * FT_PER_DEG_LAT) / 2 + 60;
+    sun.position.set(-700, 1000, 650).normalize().multiplyScalar(2600);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(small ? 2048 : 4096, small ? 2048 : 4096);
+    Object.assign(sun.shadow.camera, { left: -half, right: half, top: half, bottom: -half, near: 200, far: 6000 });
+    sun.shadow.camera.updateProjectionMatrix();
+    sun.shadow.bias = -0.0006; sun.shadow.normalBias = 0.9;
+    // the photo can't take a shadow itself: a clear sheet just over it that only shows them
+    const sheet = new THREE.Mesh(new THREE.PlaneGeometry(half * 2, half * 2).rotateX(-Math.PI / 2),
+      new THREE.ShadowMaterial({ opacity: 0.34, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 }));
+    sheet.position.y = 0.2; sheet.receiveShadow = true;
+    scene.add(sheet);
+  }
+  // trees go in once the photo is here: they stand where it shows grass
+  const photo = new Map();
+  let waiting = 0, plant = null;
+  const arrived = () => { if (--waiting === 0 && plant) plant(); };
   const tiles = z => {
     const n = 2 ** z;
     const tx = lng => (lng + 180) / 360 * n;
@@ -816,11 +925,14 @@ async function make3d(){
     const geo = new THREE.PlaneGeometry(xb - xa, zb - za);
     geo.rotateX(-Math.PI / 2);
     const mat = new THREE.MeshBasicMaterial({ color: 0x1a1c3a });
+    waiting++;
     loader.load(`https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${t.z}/${y}/${x}`, tex => {
       tex.colorSpace = THREE.SRGBColorSpace;
       tex.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
       mat.map = tex; mat.color.set(0xffffff); mat.needsUpdate = true; dirty = true;
-    });
+      photo.set(x + '/' + y, { img: tex.image, xa, xb, za, zb });
+      arrived();
+    }, undefined, arrived);
     const mesh = new THREE.Mesh(geo, mat);
     mesh.position.set((xa + xb) / 2, 0, (za + zb) / 2);
     ground.add(mesh);
@@ -844,6 +956,10 @@ async function make3d(){
     mesh.position.set((xa + xb) / 2, -1.5, (za + zb) / 2);
     ground.add(mesh);
   }
+  // past the photo, plain land out to the horizon, so a low look never shows where the photo stops
+  const land = new THREE.Mesh(new THREE.CircleGeometry(60000, 48).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x70766a }));
+  land.position.y = -4;
+  scene.add(land);
   scene.fog = new THREE.Fog(0xd0dfea, 3200, 7500); // the far ground fades into the sky's haze
 
   // --- what the buildings are made of (drawn here, no picture files): brick, shingles, a window
@@ -885,12 +1001,19 @@ async function make3d(){
     g.fillStyle = '#231f1d'; g.fillRect(7, h / 2 - 9, w - 14, 6); // meeting rail
     g.fillStyle = '#d2c9bb'; g.fillRect(0, h - 12, w, 12); // stone sill
   }, false);
-  const skyTex = canvasTex(4, 256, (g, w, h) => {
-    const sky = g.createLinearGradient(0, 0, 0, h);
-    sky.addColorStop(0, '#4f8fd6'); sky.addColorStop(0.55, '#9cc3e8'); sky.addColorStop(1, '#d5e3ee');
-    g.fillStyle = sky; g.fillRect(0, 0, w, h);
-  }, false);
-  scene.background = skyTex;
+  // the sky: haze where it meets the land, blue overhead, whichever way the camera looks
+  {
+    const geo = new THREE.SphereGeometry(70000, 32, 24), pos = geo.attributes.position, cols = [];
+    const haze = new THREE.Color('#d0dfea'), mid = new THREE.Color('#9cc3e8'), top = new THREE.Color('#4f8fd6'), c = new THREE.Color();
+    for (let i = 0; i < pos.count; i++) {
+      const up = Math.max(0, pos.getY(i) / 70000); // 0 at the horizon, 1 overhead
+      if (up < 0.22) c.copy(haze).lerp(mid, up / 0.22); else c.copy(mid).lerp(top, Math.min(1, (up - 0.22) / 0.5));
+      cols.push(c.r, c.g, c.b);
+    }
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3));
+    scene.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, fog: false, depthWrite: false })));
+    scene.background = haze;
+  }
 
   // --- the buildings: each roof plane is a block from the ground up to its own slope, in brick; windows on two
   // floors along the outer walls, a white entry with a red door where the city has an address, a white gutter
@@ -1019,10 +1142,74 @@ async function make3d(){
     const lineGeo = new THREE.BufferGeometry(); lineGeo.setAttribute('position', new THREE.Float32BufferAttribute(lines, 3));
     const lineSeg = new THREE.LineSegments(lineGeo, lineMat);
     roofMesh.userData.b = b; wallMesh.userData.b = b;
-    g.add(roofMesh, wallMesh, lineSeg, new THREE.Mesh(geoOf(win, winUv), winMat), new THREE.Mesh(geoOf(det, null, detCol), detMat));
+    const winMesh = new THREE.Mesh(geoOf(win, winUv), winMat), detMesh = new THREE.Mesh(geoOf(det, null, detCol), detMat);
+    [roofMesh, wallMesh, detMesh].forEach(m => { m.castShadow = true; m.receiveShadow = true; });
+    winMesh.receiveShadow = true;
+    g.add(roofMesh, wallMesh, lineSeg, winMesh, detMesh);
     scene.add(g);
-    groups.push({ b, g, roofMesh, wallMesh, lineSeg });
+    groups.push({ b, g, roofMesh, wallMesh, lineSeg, to: new THREE.Color(colorFor(b)) });
   });
+
+  // --- trees on the grass round the buildings. Dressing too: the photo says where there is grass, not where a
+  // tree really stands.
+  plant = () => {
+    const rings = BUILDINGS.map(b => ({ ox: X(b.lng), oz: Z(b.lat), ring: b.polygon_ft }));
+    const nearWall = (x, z, reach) => rings.some(r => {
+      const q = [x - r.ox, z - r.oz];
+      if (inRing(q, r.ring)) return true;
+      return r.ring.some((A, i) => toSeg(q, A, r.ring[(i + 1) % r.ring.length]).d < reach);
+    });
+    const cv = document.createElement('canvas'); cv.width = cv.height = 64;
+    const cx = cv.getContext('2d', { willReadFrequently: true });
+    const read = new Map();
+    const grass = (x, z) => {
+      for (const [key, t] of photo) {
+        if (x < t.xa || x >= t.xb || z < t.za || z >= t.zb) continue;
+        if (!read.has(key)) {
+          try { cx.drawImage(t.img, 0, 0, 64, 64); read.set(key, cx.getImageData(0, 0, 64, 64).data); } catch (e) { read.set(key, null); }
+        }
+        const px = read.get(key); if (!px) return false;
+        const u = Math.min(63, Math.floor((x - t.xa) / (t.xb - t.xa) * 64)), v = Math.min(63, Math.floor((z - t.za) / (t.zb - t.za) * 64));
+        let ok = 0;
+        for (let dv = -1; dv <= 1; dv++) for (let du = -1; du <= 1; du++) {
+          const i = (Math.min(63, Math.max(0, v + dv)) * 64 + Math.min(63, Math.max(0, u + du))) * 4, r = px[i], gr = px[i + 1], bl = px[i + 2];
+          if (gr > bl + 12 && gr >= r - 3 && r + gr + bl > 150 && r + gr + bl < 520) ok++;
+        }
+        return ok >= 8;
+      }
+      return false;
+    };
+    const spots = [];
+    const x0 = (west - lng0) * F + 200, x1 = (east - lng0) * F - 200, z0 = (lat0 - north) * FT_PER_DEG_LAT + 200, z1 = (lat0 - south) * FT_PER_DEG_LAT - 200;
+    const STEP = 40;
+    for (let gx = x0; gx < x1 && spots.length < 190; gx += STEP) for (let gz = z0; gz < z1 && spots.length < 190; gz += STEP) {
+      const x = gx + (hash(gx, gz) - 0.5) * 22, z = gz + (hash(gz, gx) - 0.5) * 22;
+      if (hash(gx * 0.7, gz * 1.3) < 0.35) continue; // not a tree on every patch
+      if (!nearWall(x, z, 95) || nearWall(x, z, 19)) continue; // round the buildings, clear of their walls
+      if (!grass(x, z)) continue;
+      spots.push([x, z, 0.7 + hash(x, z) * 0.4]);
+    }
+    if (!spots.length) return;
+    const trunkGeo = new THREE.CylinderGeometry(0.7, 1.0, 10, 6); trunkGeo.translate(0, 5, 0);
+    const crownGeo = new THREE.IcosahedronGeometry(1, 1);
+    const trunks = new THREE.InstancedMesh(trunkGeo, new THREE.MeshLambertMaterial({ color: 0x5b4636 }), spots.length);
+    const crowns = new THREE.InstancedMesh(crownGeo, new THREE.MeshLambertMaterial({ color: 0xffffff, flatShading: true }), spots.length * 2);
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), col = new THREE.Color();
+    spots.forEach(([x, z, k], i) => {
+      trunks.setMatrixAt(i, m.compose(new THREE.Vector3(x, 0, z), q.identity(), new THREE.Vector3(k, k, k)));
+      const turn = hash(z, x) * 6.28;
+      q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), turn);
+      crowns.setMatrixAt(i * 2, m.compose(new THREE.Vector3(x, 15 * k, z), q, new THREE.Vector3(8.5 * k, 8 * k, 8.5 * k)));
+      crowns.setMatrixAt(i * 2 + 1, m.compose(new THREE.Vector3(x + Math.cos(turn) * 2.5 * k, 21 * k, z + Math.sin(turn) * 2.5 * k), q, new THREE.Vector3(6 * k, 6.5 * k, 6 * k)));
+      col.setHSL(0.26 + hash(x, i) * 0.06, 0.42 + hash(i, z) * 0.14, 0.13 + hash(x + 3, z) * 0.06);
+      crowns.setColorAt(i * 2, col); crowns.setColorAt(i * 2 + 1, col.clone().offsetHSL(0, 0, 0.025));
+    });
+    trunks.castShadow = crowns.castShadow = true;
+    crowns.receiveShadow = true;
+    scene.add(trunks, crowns);
+    reshade();
+  };
+  if (waiting === 0) plant();
 
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.enableDamping = true;
@@ -1047,9 +1234,8 @@ async function make3d(){
   const pick = b => {
     picked = b;
     groups.forEach(o => { // the picked building's roof is lighter than its neighbours'
-      const c = new THREE.Color(colorFor(o.b));
-      if (b && o.b === b) c.lerp(new THREE.Color(0xffffff), 0.5);
-      o.roofMesh.material.color.copy(c);
+      o.to.set(colorFor(o.b));
+      if (b && o.b === b) o.to.lerp(new THREE.Color(0xffffff), 0.3);
     });
     if (b) { card.innerHTML = '<button class="x3d" aria-label="Close">×</button>' + popupHtml(b); card.hidden = false; card.querySelector('.x3d').onclick = () => pick(null); highlightListItem(b.id); }
     else card.hidden = true;
@@ -1067,7 +1253,7 @@ async function make3d(){
   });
 
   // --- frame a set of buildings, seen from the south
-  const fit = list => {
+  const pose = list => {
     const use = list.length ? list : BUILDINGS;
     const xs = [], zs = [];
     use.forEach(b => b.polygon_ft.forEach(([e, s]) => { xs.push(X(b.lng) + e); zs.push(Z(b.lat) + s); }));
@@ -1077,27 +1263,72 @@ async function make3d(){
     // one building is seen closer up, where its height and the near corner take more of the picture
     const dist = (R / Math.sin(Math.min(v, hf) / 2)) * (0.82 + 0.26 * Math.min(1, Math.max(0, (420 - R) / 340)));
     const el = 42 * Math.PI / 180, az = -22 * Math.PI / 180; // above the horizon; from a little west of south
-    controls.target.set(cx, WALL_FT / 2, cz);
-    camera.position.set(cx + dist * Math.cos(el) * Math.sin(az), dist * Math.sin(el), cz + dist * Math.cos(el) * Math.cos(az));
-    controls.update(); dirty = true;
+    return { cx, cz, dist, el, az };
   };
+  const look = ({ cx, cz, dist, el, az }) => {
+    controls.target.set(cx, WALL_FT / 2, cz);
+    camera.position.set(cx + dist * Math.cos(el) * Math.sin(az), WALL_FT / 2 + dist * Math.sin(el), cz + dist * Math.cos(el) * Math.cos(az));
+  };
+  const fit = list => { tour = null; controls.enabled = true; look(pose(list)); controls.update(); dirty = true; };
+
+  // --- the flight in: from far out and low on the other side, round the site and down onto the usual view.
+  // Any touch, click or scroll ends it where it is and hands the camera over.
+  let tour = null;
+  const flyOver = list => {
+    const end = pose(list);
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) { fit(list); return; }
+    pick(null);
+    tour = { end, t0: performance.now(), ms: 9000 };
+    controls.enabled = false;
+  };
+  const stopTour = () => { if (!tour) return; tour = null; controls.enabled = true; controls.update(); };
+  ['pointerdown', 'wheel', 'touchstart'].forEach(t => renderer.domElement.addEventListener(t, stopTour, { passive: true }));
+  const flyStep = now => {
+    const k = Math.min(1, (now - tour.t0) / tour.ms), e = k * k * k * (k * (6 * k - 15) + 10); // eases in and out
+    const { end } = tour;
+    look({ cx: end.cx, cz: end.cz,
+      dist: end.dist * (1.7 - 0.7 * e),
+      el: (16 + 26 * e) * Math.PI / 180,
+      az: end.az + (1 - e) * 3.7 });
+    camera.lookAt(controls.target);
+    dirty = true;
+    if (k >= 1) stopTour();
+  };
+
   const refresh = () => {
+    const changed = groups.filter(o => o.g.visible && passesFilters(o.b) && !o.to.equals(new THREE.Color(colorFor(o.b)).lerp(new THREE.Color(0xffffff), picked === o.b ? 0.3 : 0)));
+    let shown = false;
     groups.forEach(o => {
-      o.g.visible = passesFilters(o.b);
-      o.roofMesh.material.color.set(colorFor(o.b));
+      const on = passesFilters(o.b);
+      if (on !== o.g.visible) shown = true;
+      o.g.visible = on;
       o.lineSeg.visible = linesOn;
     });
+    if (changed.length === 1) changed[0].roofMesh.material.color.set(0xffffff); // one roof's progress moved: it lights up, then settles
     if (picked && !passesFilters(picked)) pick(null);
-    else if (picked) pick(picked);
+    else pick(picked);
+    if (shown) reshade();
     dirty = true;
   };
   let raf = 0;
-  const loop = () => { raf = requestAnimationFrame(loop); controls.update(); if (dirty) { dirty = false; renderer.render(scene, camera); } };
+  const loop = now => {
+    raf = requestAnimationFrame(loop);
+    if (tour) flyStep(now); else controls.update();
+    groups.forEach(o => { // roof colours ease to where they should be
+      const c = o.roofMesh.material.color;
+      if (c.equals(o.to)) return;
+      c.lerp(o.to, 0.12);
+      if (Math.abs(c.r - o.to.r) + Math.abs(c.g - o.to.g) + Math.abs(c.b - o.to.b) < 0.01) c.copy(o.to);
+      dirty = true;
+    });
+    if (dirty) { dirty = false; renderer.render(scene, camera); }
+  };
+  groups.forEach(o => o.roofMesh.material.color.copy(o.to));
   resize();
   return {
-    refresh, fit, resize,
+    refresh, fit, resize, flyOver,
     focus: b => { fit([b]); pick(b); },
-    start: () => { resize(); if (!raf) loop(); },
+    start: () => { resize(); reshade(); if (!raf) loop(performance.now()); },
     stop: () => { cancelAnimationFrame(raf); raf = 0; },
   };
 }
@@ -1106,6 +1337,7 @@ renderStats();
 renderProgress();
 rebuild(); renderList();
 showBuildings(BUILDINGS, false);
+if (CLIENT || QS.has('3d')) open3d();
 </script>
 </body>
 </html>
